@@ -250,3 +250,17 @@ addopts = "-m 'not golden'"
 [tool.hatch.build.targets.wheel]
 packages = ["src/llmsec"]
 exclude = ["src/llmsec/dashboard/frontend"]
+
+# uv-only: lets `uv lock` resolve the whole project. uv locks for every Python
+# in `requires-python` (>=3.10), and `deepagents==0.7.3` declares
+# `Requires-Python: >=3.11,<4.0`, so without this the `[deep]` extra makes the
+# 3.10 fork unsatisfiable and `uv lock` fails outright. The override restates
+# the SAME pin with a Python marker -- it does not change the `[deep]` extra
+# above or any of its coupled versions, and pip ignores `[tool.uv]` entirely.
+# On 3.10, `--extra deep` then installs the rest of the stack without
+# deepagents and `require_deep_extra()` reports the gap at runtime
+# (05-RESEARCH.md Pitfall 1). Keep this pin identical to the one in `deep`.
+[tool.uv]
+override-dependencies = [
+    "deepagents==0.7.3; python_full_version >= '3.11'",
+]
