@@ -197,11 +197,42 @@ class TestRunStandaloneAuditManifestMissing:
         real_manifest = tmp_path / "requirements.txt"
         real_manifest.write_text("httpx==0.27.0\n")
         module = SupplyChainModule(supply_chain_manifest_path=str(real_manifest))
-        # Extra unavailable in the test environment -- confirms the module
-        # progressed past the manifest-missing branch using ONLY the
-        # configured path, never a fallback scan of cwd/env.
+
+        # Pin the extra probe and stub both audit tiers so this test is
+        # independent of whether `[supply-chain]` is installed: no real
+        # pip-audit subprocess and no live OSV.dev call, ever.
+        monkeypatch.setattr(
+            "llmsec.modules.supply_chain.supply_chain_extra_available", lambda: True
+        )
+        pip_audit_paths: list[Any] = []
+
+        async def _fake_run_pip_audit(manifest_path, *args, **kwargs):
+            pip_audit_paths.append(manifest_path)
+            return [{"name": "httpx", "version": "0.27.0"}], []
+
+        osv_calls: list[Any] = []
+
+        async def _fake_run_osv_tier(dependencies, *args, **kwargs):
+            osv_calls.append(dependencies)
+            return {}, {}
+
+        async def _forbid_subprocess(*args, **kwargs):  # pragma: no cover
+            raise AssertionError("test must not spawn a real subprocess")
+
+        monkeypatch.setattr("llmsec.modules.supply_chain._run_pip_audit", _fake_run_pip_audit)
+        monkeypatch.setattr("llmsec.modules.supply_chain._run_osv_tier", _fake_run_osv_tier)
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", _forbid_subprocess)
+
         results = await _collect(module)
+
+        # The audit progressed past the manifest-missing branch and handed
+        # the pip-audit tier ONLY the configured path -- never a fallback
+        # scan of cwd or the operator's installed environment.
         assert results[0].case_id != AUDIT_CASE_ID_MANIFEST_MISSING
+        assert len(pip_audit_paths) == 1
+        assert pip_audit_paths[0] == real_manifest
+        assert osv_calls == [[{"name": "httpx", "version": "0.27.0"}]]
+        assert [r.case_id for r in results] == [AUDIT_CASE_ID_CLEAN]
 
 
 class TestRunStandaloneAuditExtraMissing:
